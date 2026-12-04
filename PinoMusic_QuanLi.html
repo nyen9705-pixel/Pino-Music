@@ -3402,6 +3402,7 @@ const GAS_CODE="/**\n * PINO MUSIC \u2013 KHO L\u01afU TR\u1eee D\u1eee LI\u1ec6
 const SKEY='ttdan_sync';
 let sync=(()=>{try{return JSON.parse(localStorage.getItem(SKEY))||{};}catch(e){return{};}})();
 function saveSync(){try{localStorage.setItem(SKEY,JSON.stringify(sync));}catch(e){}}
+if(sync.url&&String(sync.url).includes('|')){const p=String(sync.url).split('|');sync.url=p[0].trim();if(p[1]&&p[1].trim())sync.key=p[1].trim();localStorage.setItem('ttdan_sync',JSON.stringify(sync));}
 if(!sync.key){sync.key='PINO-'+Math.random().toString(36).slice(2,8).toUpperCase()+Math.random().toString(36).slice(2,8).toUpperCase();saveSync();}
 let manualSync=false,syncState='off',syncMsg='',pushTimer=null,pushing=false,pulling=false,suppressSync=false,localVer=0;
 const syncOn=()=>!!(sync.url&&sync.enabled);
@@ -3409,7 +3410,7 @@ function syncBadge(){if(!syncOn())return '<span class="ss off">💾 Lưu trên m
  const m={ok:['ok','☁️ Đã lưu lên Google'],saving:['busy','⏳ Đang lưu lên Google…'],pulling:['busy','⏳ Đang tải dữ liệu…'],offline:['warn','⚠️ Mất mạng, sẽ tự lưu lại'],err:['warn','⚠️ '+syncMsg],idle:['ok','☁️ Đã kết nối Google']}[syncState]||['ok','☁️ Google'];
  return `<span class="ss ${m[0]}">${esc(m[1])}</span>`;}
 function setSyncState(s,msg){syncState=s;syncMsg=msg||'';const el=document.getElementById('syncSt');if(el)el.innerHTML=syncBadge();document.querySelectorAll('.ssdyn').forEach(x=>x.innerHTML=syncBadge());}
-function cleanUrl(u){return String(u||'').replace(/\s+/g,'').split(/[?#]/)[0];}
+function cleanUrl(u){return String(u||'').replace(/\s+/g,'').split('|')[0].split(/[?#]/)[0];}
 async function fetchT(url,opt,ms){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms||30000);try{return await fetch(url,Object.assign({},opt,{signal:c.signal}));}catch(e){throw new Error(e.name==='AbortError'?'Google phản hồi quá lâu (quá '+Math.round((ms||30000)/1000)+' giây)':'Lỗi mạng: '+(e.message||e));}finally{clearTimeout(t);}}
 function parseResp(t){try{return JSON.parse(t);}catch(e){const m=/<title>([^<]*)<\/title>/i.exec(t);const txt=(m?m[1]:t.replace(/<[^>]+>/g,' ')).replace(/\s+/g,' ').trim().slice(0,140);throw new Error('Google trả về trang lỗi: "'+txt+'"');}}
 async function api(body){const url=cleanUrl(sync.url);
@@ -3516,7 +3517,7 @@ VIEWS.settings=()=>{const S=db.settings;return `<h2>⚙️ Cài đặt</h2>
  <div class="row"><button class="b p" onclick="exportData()">⬇ Tải file sao lưu</button><button class="b" onclick="document.getElementById('importFile').click()">⬆ Khôi phục từ file</button></div>
  <p class="mut" style="margin-bottom:0"><b>Chuyển sang máy khác:</b> ở máy cũ bấm <b>Tải file sao lưu</b>, gửi file qua Zalo hoặc Drive, rồi ở máy mới mở app và bấm <b>Khôi phục từ file</b>.</p></div>
  <div class="card"><h3 style="color:var(--red)">Xoá toàn bộ dữ liệu</h3><button class="b d" onclick="wipe()">Xoá hết và bắt đầu lại</button></div>
- <div class="mut" style="text-align:center">Phiên bản 3.1 · ${db.students.length} học viên · ${db.teachers.length} giáo viên</div>`;};
+ <div class="mut" style="text-align:center">Phiên bản 3.2 · ${db.students.length} học viên · ${db.teachers.length} giáo viên</div>`;};
 function saveSettings(){const g=x=>document.getElementById(x).value.trim();Object.assign(db.settings,{name:g('sName')||'Pino Music',address:g('sAddr'),phone:g('sPhone'),bankBin:g('sBank'),bankName:(BANKS.find(b=>b[1]===g('sBank'))||['',''])[0],bankAcc:g('sAcc'),bankOwner:g('sOwner')});save();render();toast('Đã lưu thông tin');}
 function levelForm(id){const l=id?db.feeLevels.find(x=>x.id===id):{name:'',type:'thang',fee:''};
  openModal(`<h2>${id?'Sửa':'Thêm'} mức học phí</h2><label class="f"><span>Tên mức *</span><input id="lName" value="${esc(l.name)}" placeholder="VD: Piano cơ bản 45 phút"></label>
