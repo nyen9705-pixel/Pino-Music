@@ -3403,13 +3403,36 @@ const SKEY='ttdan_sync';
 let sync=(()=>{try{return JSON.parse(localStorage.getItem(SKEY))||{};}catch(e){return{};}})();
 function saveSync(){try{localStorage.setItem(SKEY,JSON.stringify(sync));}catch(e){}}
 if(!sync.key){sync.key='PINO-'+Math.random().toString(36).slice(2,8).toUpperCase()+Math.random().toString(36).slice(2,8).toUpperCase();saveSync();}
-let syncState='off',syncMsg='',pushTimer=null,pushing=false,pulling=false,suppressSync=false,localVer=0;
+let manualSync=false,syncState='off',syncMsg='',pushTimer=null,pushing=false,pulling=false,suppressSync=false,localVer=0;
 const syncOn=()=>!!(sync.url&&sync.enabled);
 function syncBadge(){if(!syncOn())return '<span class="ss off">💾 Lưu trên máy này</span>';
  const m={ok:['ok','☁️ Đã lưu lên Google'],saving:['busy','⏳ Đang lưu lên Google…'],pulling:['busy','⏳ Đang tải dữ liệu…'],offline:['warn','⚠️ Mất mạng, sẽ tự lưu lại'],err:['warn','⚠️ '+syncMsg],idle:['ok','☁️ Đã kết nối Google']}[syncState]||['ok','☁️ Google'];
  return `<span class="ss ${m[0]}">${esc(m[1])}</span>`;}
 function setSyncState(s,msg){syncState=s;syncMsg=msg||'';const el=document.getElementById('syncSt');if(el)el.innerHTML=syncBadge();document.querySelectorAll('.ssdyn').forEach(x=>x.innerHTML=syncBadge());}
-async function api(body){const r=await fetch(sync.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({key:sync.key},body)),redirect:'follow'});const t=await r.text();try{return JSON.parse(t);}catch(e){throw new Error('Google trả về dữ liệu lạ. Kiểm tra lại đường link và quyền "Bất kỳ ai".');}}
+function cleanUrl(u){return String(u||'').replace(/\s+/g,'').split(/[?#]/)[0];}
+async function fetchT(url,opt,ms){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms||30000);try{return await fetch(url,Object.assign({},opt,{signal:c.signal}));}catch(e){throw new Error(e.name==='AbortError'?'Google phản hồi quá lâu (quá '+Math.round((ms||30000)/1000)+' giây)':'Lỗi mạng: '+(e.message||e));}finally{clearTimeout(t);}}
+function parseResp(t){try{return JSON.parse(t);}catch(e){const m=/<title>([^<]*)<\/title>/i.exec(t);const txt=(m?m[1]:t.replace(/<[^>]+>/g,' ')).replace(/\s+/g,' ').trim().slice(0,140);throw new Error('Google trả về trang lỗi: "'+txt+'"');}}
+async function api(body){const url=cleanUrl(sync.url);
+ if(body.action==='get'||body.action==='ping'){
+  try{const r=await fetchT(url+'?action='+body.action+'&key='+encodeURIComponent(sync.key)+'&t='+Date.now(),{method:'GET',redirect:'follow',cache:'no-store'});return parseResp(await r.text());}
+  catch(e1){try{const r=await fetchT(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({key:sync.key},body)),redirect:'follow',cache:'no-store'});return parseResp(await r.text());}catch(e2){throw e1;}}}
+ const r=await fetchT(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({key:sync.key},body)),redirect:'follow',cache:'no-store'},60000);
+ return parseResp(await r.text());}
+async function diagSync(){if(!sync.url)return toast('Chưa có đường link Google');
+ const L=[];const add=(ok,t)=>{L.push((ok?'✅ ':'❌ ')+t);};
+ openModal(`<h2>🔍 Kiểm tra kết nối</h2><div id="diagOut" class="mut">⏳ Đang kiểm tra, chị đợi khoảng 10–30 giây…</div>`);
+ const show=()=>{const el=document.getElementById('diagOut');if(el)el.innerHTML=L.map(x=>`<div style="padding:4px 0;border-bottom:1px dashed var(--line)">${esc(x)}</div>`).join('')+'<div style="margin-top:10px">⏳ …</div>';};
+ add(navigator.onLine!==false,'Điện thoại / máy tính đang '+(navigator.onLine===false?'MẤT MẠNG':'có mạng'));show();
+ const url=cleanUrl(sync.url);add(/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(url),'Đường link: '+url.slice(0,60)+'…'+url.slice(-12));show();
+ const t0=Date.now();
+ try{const r=await fetchT(url+'?action=ping&key='+encodeURIComponent(sync.key)+'&t='+Date.now(),{method:'GET',redirect:'follow',cache:'no-store'});const j=parseResp(await r.text());add(!!j.ok,'Đọc từ Google (GET): '+(j.ok?'được, '+((Date.now()-t0)/1000).toFixed(1)+' giây':(j.error||'lỗi')));}catch(e){add(false,'Đọc từ Google (GET): '+e.message);}show();
+ const t1=Date.now();
+ try{const r=await fetchT(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({key:sync.key,action:'ping'}),redirect:'follow',cache:'no-store'});const j=parseResp(await r.text());add(!!j.ok,'Gửi lên Google (POST): '+(j.ok?'được, '+((Date.now()-t1)/1000).toFixed(1)+' giây':(j.error||'lỗi')));}catch(e){add(false,'Gửi lên Google (POST): '+e.message);}show();
+ const size=JSON.stringify(db).length;add(size<20e6,'Dung lượng dữ liệu: '+(size/1024).toFixed(0)+' KB');
+ add(true,'Trạng thái: '+(sync.dirty?'có thay đổi chưa lưu':'không có thay đổi chờ lưu')+' · mốc '+(sync.updated||0));
+ add(true,'Thiết bị: '+navigator.userAgent.replace(/\s*\([^)]*\)/,m=>m.slice(0,60)).slice(0,120));
+ const txt='Pino Music – kiểm tra kết nối\n'+L.join('\n');
+ document.getElementById('diagOut').innerHTML=L.map(x=>`<div style="padding:5px 0;border-bottom:1px dashed var(--line)">${esc(x)}</div>`).join('')+`<div class="row" style="margin-top:12px"><span class="sp"></span><button class="b" onclick="copyText(${esc(JSON.stringify(txt))},'Đã sao chép kết quả')">📋 Sao chép kết quả</button><button class="b p" onclick="closeModal()">Đóng</button></div>`;}
 function markDirty(){if(suppressSync)return;localVer++;sync.dirty=true;saveSync();if(syncOn()){clearTimeout(pushTimer);pushTimer=setTimeout(()=>pushNow(),1500);setSyncState('saving');}}
 async function pushNow(force){if(!syncOn())return;if(pushing){clearTimeout(pushTimer);pushTimer=setTimeout(()=>pushNow(force),1200);return;}
  pushing=true;const v=localVer;setSyncState('saving');
@@ -3417,12 +3440,12 @@ async function pushNow(force){if(!syncOn())return;if(pushing){clearTimeout(pushT
   if(j.ok){sync.updated=j.updated;sync.lastOk=Date.now();if(localVer===v)sync.dirty=false;saveSync();setSyncState('ok');}
   else if(j.conflict){pushing=false;await resolveConflict();return;}
   else setSyncState('err',j.error||'Lỗi không rõ');
- }catch(e){setSyncState(navigator.onLine===false?'offline':'err',navigator.onLine===false?'':'Không kết nối được Google');}
+ }catch(e){console.error(e);setSyncState(navigator.onLine===false?'offline':'err',navigator.onLine===false?'':e.message||'Không kết nối được Google');if(manualSync)toast('❌ '+(e.message||'Không kết nối được Google'));}
  finally{pushing=false;}
  if(sync.dirty&&localVer!==v){clearTimeout(pushTimer);pushTimer=setTimeout(()=>pushNow(),1200);}}
 function applyRemote(j){suppressSync=true;const b=blank();db=Object.assign(b,j.data,{settings:Object.assign(b.settings,(j.data&&j.data.settings)||{})});migrate();save();suppressSync=false;
  sync.updated=j.updated;sync.dirty=false;sync.lastOk=Date.now();saveSync();closeModal();render();setSyncState('ok');}
-async function pullNow(manual){if(!syncOn()||pulling||pushing)return;
+async function pullNow(manual){if(manual){pulling=false;pushing=false;manualSync=true;setTimeout(()=>manualSync=false,65000);}if(!syncOn()||pulling||pushing)return;
  if(sync.dirty){await pushNow();return;}
  pulling=true;setSyncState('pulling');
  try{const j=await api({action:'get'});
@@ -3430,7 +3453,7 @@ async function pullNow(manual){if(!syncOn()||pulling||pushing)return;
   if(j.data===null){pulling=false;await pushNow(true);return;}
   if(j.updated>(sync.updated||0)){applyRemote(j);toast('🔄 Đã cập nhật dữ liệu mới nhất từ Google');}
   else{setSyncState('ok');if(manual)toast('✅ Dữ liệu đã là mới nhất');}
- }catch(e){setSyncState(navigator.onLine===false?'offline':'err',navigator.onLine===false?'':'Không kết nối được Google');}
+ }catch(e){console.error(e);setSyncState(navigator.onLine===false?'offline':'err',navigator.onLine===false?'':e.message||'Không kết nối được Google');if(manualSync)toast('❌ '+(e.message||'Không kết nối được Google'));}
  finally{pulling=false;}}
 async function resolveConflict(){
  const useRemote=await ask('Dữ liệu trên Google vừa được thay đổi từ một máy khác, trong khi máy này cũng có thay đổi chưa lưu.\n\nChị muốn dùng bản nào?','Dùng bản trên Google',false,'Giữ bản trên máy này',true);
@@ -3439,7 +3462,7 @@ async function resolveConflict(){
 async function connectSync(){
  let url=document.getElementById('gUrl').value.trim(),key=document.getElementById('gKey').value.trim();
  if(url.includes('|')){const p=url.split('|');url=p[0].trim();key=(p[1]||key).trim();}
- if(!/^https:\/\/script\.google(usercontent)?\.com\//.test(url))return toast('Đường link phải bắt đầu bằng https://script.google.com/');
+ url=cleanUrl(url);if(!/^https:\/\/script\.google(usercontent)?\.com\//.test(url))return toast('Đường link phải bắt đầu bằng https://script.google.com/');
  if(!key)return toast('Chưa có mã bảo mật');
  const old={...sync};sync.url=url;sync.key=key;sync.enabled=true;sync.updated=0;saveSync();toast('⏳ Đang kết nối…');
  try{const j=await api({action:'get'});
@@ -3457,7 +3480,7 @@ function cloudCard(){
  if(syncOn())return `<div class="card cloud"><h3>☁️ Lưu trữ trên Google</h3>
  <div class="row" style="margin-bottom:8px"><span class="ssdyn">${syncBadge()}</span><span class="mut">Lần lưu gần nhất: <b>${sync.lastOk?new Date(sync.lastOk).toLocaleString('vi-VN'):'—'}</b></span></div>
  <p class="mut">Mọi thay đổi được <b>tự động lưu lên Google</b> sau 1–2 giây. Máy khác mở app sẽ tự nhận dữ liệu mới. Google còn giữ <b>60 bản sao lưu hằng ngày</b> trong thư mục "Pino Music - Du lieu" trên Drive. Chị xem dữ liệu dạng bảng ngay trong Google Sheet đã tạo.</p>
- <div class="row"><button class="b p" onclick="pullNow(true)">🔄 Đồng bộ ngay</button><button class="b" onclick="copyText(sync.url+'|'+sync.key,'✅ Đã sao chép mã kết nối. Dán vào app trên máy khác.')">📋 Sao chép mã kết nối cho máy khác</button><button class="b d" onclick="disconnectSync()">Ngắt kết nối</button></div></div>`;
+ <div class="row"><button class="b p" onclick="pullNow(true)">🔄 Đồng bộ ngay</button><button class="b" onclick="diagSync()">🔍 Kiểm tra kết nối</button><button class="b" onclick="copyText(sync.url+'|'+sync.key,'✅ Đã sao chép mã kết nối. Dán vào app trên máy khác.')">📋 Sao chép mã kết nối cho máy khác</button><button class="b d" onclick="disconnectSync()">Ngắt kết nối</button></div></div>`;
  return `<div class="card cloud"><h3>☁️ Lưu trữ trên Google <span class="mut">(đồng bộ laptop và điện thoại, miễn phí)</span></h3>
  <p class="mut" style="margin-top:0">Dữ liệu sẽ nằm trong Google Drive của chính chị. Chỉ cần làm <b>một lần</b>, khoảng 5 phút:</p>
  <ol class="steps">
@@ -3493,7 +3516,7 @@ VIEWS.settings=()=>{const S=db.settings;return `<h2>⚙️ Cài đặt</h2>
  <div class="row"><button class="b p" onclick="exportData()">⬇ Tải file sao lưu</button><button class="b" onclick="document.getElementById('importFile').click()">⬆ Khôi phục từ file</button></div>
  <p class="mut" style="margin-bottom:0"><b>Chuyển sang máy khác:</b> ở máy cũ bấm <b>Tải file sao lưu</b>, gửi file qua Zalo hoặc Drive, rồi ở máy mới mở app và bấm <b>Khôi phục từ file</b>.</p></div>
  <div class="card"><h3 style="color:var(--red)">Xoá toàn bộ dữ liệu</h3><button class="b d" onclick="wipe()">Xoá hết và bắt đầu lại</button></div>
- <div class="mut" style="text-align:center">Phiên bản 3.0 · ${db.students.length} học viên · ${db.teachers.length} giáo viên</div>`;};
+ <div class="mut" style="text-align:center">Phiên bản 3.1 · ${db.students.length} học viên · ${db.teachers.length} giáo viên</div>`;};
 function saveSettings(){const g=x=>document.getElementById(x).value.trim();Object.assign(db.settings,{name:g('sName')||'Pino Music',address:g('sAddr'),phone:g('sPhone'),bankBin:g('sBank'),bankName:(BANKS.find(b=>b[1]===g('sBank'))||['',''])[0],bankAcc:g('sAcc'),bankOwner:g('sOwner')});save();render();toast('Đã lưu thông tin');}
 function levelForm(id){const l=id?db.feeLevels.find(x=>x.id===id):{name:'',type:'thang',fee:''};
  openModal(`<h2>${id?'Sửa':'Thêm'} mức học phí</h2><label class="f"><span>Tên mức *</span><input id="lName" value="${esc(l.name)}" placeholder="VD: Piano cơ bản 45 phút"></label>
